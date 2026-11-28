@@ -335,8 +335,12 @@ class MainWindow(QMainWindow):
                     return
         except AttributeError:
             logging.exception('warning dialogs on app exit exception', exc_info=True)
+        if self.resizeTimer:
+            self.killTimer(self.resizeTimer)
+            self.resizeTimer = 0
         self.console.deleteLater()
         if hasattr(self, 'cutter'):
+            self.cutter.seekSlider.stopThumbnailWorkers()
             self.save_settings()
             try:
                 if hasattr(self.cutter.videoService, 'smartcut_jobs'):
