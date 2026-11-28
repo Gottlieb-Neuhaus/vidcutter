@@ -41,3 +41,35 @@ jobs:
         run: |
           export LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb
           timeout 30s xvfb-run -a /usr/bin/python3 -m vidcutter --version
+      - name: Build native DEB package
+        run: |
+          bash packaging/build-ubuntu-deb.sh
+          dpkg-deb --info dist/*.deb
+      - name: Install and verify package
+        run: |
+          sudo apt-get install -y ./dist/*.deb
+          cd "$RUNNER_TEMP"
+          export LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb
+          timeout 30s xvfb-run -a /usr/bin/vidcutter --version
+          test -f /usr/share/applications/com.ozmartians.VidCutter.desktop
+      - name: Generate sample and test installed graphical playback
+        run: |
+          export LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb PYTHONPATH=/usr/lib/vidcutter
+          export HOME="$(mktemp -d)"
+          mkdir -p "$RUNNER_TEMP/vidcutter-smoke"
+          cd "$RUNNER_TEMP/vidcutter-smoke"
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=640x360:rate=30 -t 10 -c:v libx264 -pix_fmt yuv420p sample.mp4
+          timeout 60s xvfb-run -a -s "-screen 0 1280x900x24" /usr/bin/python3 "$GITHUB_WORKSPACE/tests/gui_smoke.py" "$PWD/sample.mp4"
+      - name: Upload validated Ubuntu installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: vidcutter-ubuntu-26.04-deb
+          path: dist/*.deb
+          if-no-files-found: error
+      - name: Upload graphical test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: graphical-smoke-evidence
+          path: ${{ runner.temp }}/vidcutter-smoke/playback-frame.png
+          if-no-files-found: ignore
