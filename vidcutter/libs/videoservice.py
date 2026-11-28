@@ -33,7 +33,7 @@ from functools import partial
 from typing import List, Optional, Union
 
 from PyQt5.QtCore import (pyqtSignal, pyqtSlot, QDir, QFileInfo, QObject, QProcess, QProcessEnvironment, QSettings,
-                          QSize, QStandardPaths, QStorageInfo, QTemporaryFile, QTime)
+                          QSize, QStandardPaths, QStorageInfo, QTemporaryFile, QThread, QTime)
 from PyQt5.QtGui import QPainter, QPixmap
 from PyQt5.QtWidgets import QMessageBox, QWidget
 
@@ -179,8 +179,17 @@ class VideoService(QObject):
             proc = VideoService.initProc()
             if proc.state() == QProcess.NotRunning:
                 proc.start(cmd, shlex.split(args))
-                proc.waitForFinished(-1)
-                if proc.exitStatus() == QProcess.NormalExit and proc.exitCode() == 0:
+                started = proc.waitForStarted()
+                cancelled = False
+                if started:
+                    while proc.state() != QProcess.NotRunning:
+                        if QThread.currentThread().isInterruptionRequested():
+                            cancelled = True
+                            proc.kill()
+                            proc.waitForFinished(-1)
+                            break
+                        proc.waitForFinished(100)
+                if started and not cancelled and proc.exitStatus() == QProcess.NormalExit and proc.exitCode() == 0:
                     capres = QPixmap(imagecap, 'JPG')
                 if external:
                     painter = QPainter(capres)

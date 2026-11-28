@@ -84,6 +84,8 @@ class mpvWidget(QOpenGLWidget):
     positionChanged = pyqtSignal(float, int)
     durationChanged = pyqtSignal(float, int)
     initialized = pyqtSignal(str)
+    eventsReady = pyqtSignal()
+    frameReady = pyqtSignal()
 
     def __init__(self, parent=None, file=None, **mpv_opts):
         super(mpvWidget, self).__init__(parent)
@@ -92,6 +94,9 @@ class mpvWidget(QOpenGLWidget):
         self.mpvError = mpv.MPVError
         self.originalParent = None
         self.opengl = None
+        self._shutting_down = False
+        self.eventsReady.connect(self.eventHandler, Qt.QueuedConnection)
+        self.frameReady.connect(self.updateHandler, Qt.QueuedConnection)
         self.logger = logging.getLogger(__name__)
         locale.setlocale(locale.LC_NUMERIC, 'C')
 
@@ -127,7 +132,8 @@ class mpvWidget(QOpenGLWidget):
         self.mpv.observe_property('time-pos')
         self.mpv.observe_property('duration')
         self.mpv.observe_property('eof-reached')
-        self.mpv.set_wakeup_callback(self.eventHandler)
+        # libmpv callbacks run outside the Qt GUI thread.
+        self.mpv.set_wakeup_callback(self.eventsReady.emit)
 
         if file is not None:
             self.initialized.connect(self.play)
@@ -143,15 +149,23 @@ class mpvWidget(QOpenGLWidget):
         self.mpv.set_log_level(loglevel)
 
     def shutdown(self):
-        self.makeCurrent()
-        # if self.opengl:
-        #     self.opengl.set_update_callback(None)
-        #self.opengl.free()
-        self.mpv.command('quit')
+        if self._shutting_down:
+            return
+        self._shutting_down = True
+        # Stop dispatching native events before releasing rendering and player resources.
+        self.mpv.set_wakeup_callback(None)
+        if self.opengl is not None:
+            self.makeCurrent()
+            try:
+                self.opengl.close()
+                self.opengl = None
+            finally:
+                self.doneCurrent()
+        self.mpv.shutdown()
 
     def initializeGL(self):
         self.opengl = mpv.RenderContext(self.mpv, 'opengl', {'get_proc_address':getProcAddress})
-        self.opengl.set_update_callback(self.updateHandler)
+        self.opengl.set_update_callback(self.frameReady.emit)
         if self.filename is not None:
             self.initialized.emit(self.filename)
         # if self.opengl:
@@ -178,12 +192,14 @@ class mpvWidget(QOpenGLWidget):
         #     # self.swapped()
         #     self.doneCurrent()
         # else:
-        self.update()
+        if not self._shutting_down:
+            self.update()
 
+    @pyqtSlot()
     def eventHandler(self):
-        while self.mpv:
+        while not self._shutting_down:
             try:
-                event = self.mpv.wait_event(.01)
+                event = self.mpv.wait_event(0)
                 if event.id in {mpv.Events.none, mpv.Events.shutdown}:
                     break
                 elif event.id == mpv.Events.log_message:
@@ -201,11 +217,11 @@ class mpvWidget(QOpenGLWidget):
                     if event_prop.name == 'eof-reached' and event_prop.data:
                         self.parent.setPlayButton(False)
                         self.parent.setPosition(0)
-                    elif event_prop.name == 'time-pos':
+                    elif event_prop.name == 'time-pos' and event_prop.data is not None:
                         # if os.getenv('DEBUG', False) or getattr(self.parent, 'verboseLogs', False):
                         #     self.logger.info('time-pos property event')
                         self.positionChanged.emit(event_prop.data, self.property('estimated-frame-number'))
-                    elif event_prop.name == 'duration':
+                    elif event_prop.name == 'duration' and event_prop.data is not None:
                         # if os.getenv('DEBUG', False) or getattr(self.parent, 'verboseLogs', False):
                         #     self.logger.info('duration property event')
                         self.durationChanged.emit(event_prop.data, self.property('estimated-frame-count'))
