@@ -67,6 +67,8 @@ class VideoSlider(QSlider):
             height: {handleHeight}px;
             margin: -12px -8px -20px;
         }}'''
+        self._thumbnail_threads = set()
+        self._closing = False
         self._progressbars = []
         self._regions = []
         self._regionHeight = 32
@@ -244,6 +246,8 @@ class VideoSlider(QSlider):
         self._progressbars.clear()
 
     def initThumbs(self) -> None:
+        if self._closing:
+            return
         framesize = self.parent.videoService.framesize()
         thumbsize = QSize(
             int(VideoService.config.thumbnails['TIMELINE'].height() * (framesize.width() / framesize.height())),
@@ -270,26 +274,47 @@ class VideoSlider(QSlider):
 
             @pyqtSlot()
             def generate(self):
-                frames = list()
-                [
-                    frames.append(VideoService.captureFrame(self.settings, self.media, frame, self.size))
-                    for frame in self.times
-                ]
-                self.completed.emit(frames)
+                frames = []
+                try:
+                    for frame in self.times:
+                        if QThread.currentThread().isInterruptionRequested():
+                            break
+                        frames.append(VideoService.captureFrame(self.settings, self.media, frame, self.size))
+                finally:
+                    self.completed.emit(frames)
 
         self.thumbsThread = QThread(self)
         self.thumbsWorker = ThumbWorker(self.parent.settings, self.parent.currentMedia, frametimes, thumbsize)
+        self._thumbnail_threads.add(self.thumbsThread)
         self.thumbsWorker.moveToThread(self.thumbsThread)
         self.thumbsThread.started.connect(self.parent.sliderWidget.setLoader)
         self.thumbsThread.started.connect(self.thumbsWorker.generate)
-        self.thumbsThread.finished.connect(self.thumbsThread.deleteLater, Qt.DirectConnection)
+        self.thumbsThread.finished.connect(self._thumbnailThreadFinished, Qt.QueuedConnection)
         self.thumbsWorker.completed.connect(self.buildTimeline)
-        self.thumbsWorker.completed.connect(self.thumbsWorker.deleteLater, Qt.DirectConnection)
+        self.thumbsThread.finished.connect(self.thumbsWorker.deleteLater)
         self.thumbsWorker.completed.connect(self.thumbsThread.quit, Qt.DirectConnection)
         self.thumbsThread.start()
 
+    @pyqtSlot()
+    def _thumbnailThreadFinished(self) -> None:
+        thread = self.sender()
+        if thread in self._thumbnail_threads:
+            self._thumbnail_threads.discard(thread)
+            thread.deleteLater()
+
+    def stopThumbnailWorkers(self) -> None:
+        self._closing = True
+        threads = list(self._thumbnail_threads)
+        for thread in threads:
+            thread.requestInterruption()
+            thread.quit()
+        for thread in threads:
+            thread.wait()
+
     @pyqtSlot(list)
     def buildTimeline(self, thumbs: list) -> None:
+        if self._closing:
+            return
         thumbslayout = QHBoxLayout()
         thumbslayout.setSizeConstraint(QLayout.SetFixedSize)
         thumbslayout.setSpacing(0)
