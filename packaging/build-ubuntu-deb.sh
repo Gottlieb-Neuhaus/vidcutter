@@ -15,7 +15,7 @@ install -m 644 vidcutter/libs/mpv*.so "$app/vidcutter/libs/"
 cat > "$root/usr/bin/vidcutter" <<'LAUNCHER'
 #!/bin/sh
 export PYTHONPATH="/usr/lib/vidcutter"
-exec /usr/bin/python3 -m vidcutter "$@"
+exec /usr/bin/python3 -P -m vidcutter "$@"
 LAUNCHER
 chmod 755 "$root/usr/bin/vidcutter"
 appid=com.ozmartians.VidCutter
@@ -31,7 +31,7 @@ cat > "$root/DEBIAN/control" <<CONTROL
 Package: vidcutter
 Version: $version
 Architecture: $arch
-Maintainer: VidCutter development fork <https://github.com/Gottlieb-Neuhaus/vidcutter>
+Maintainer: VidCutter development fork <noreply@users.noreply.github.com>
 Depends: python3 (>= 3.14), python3 (<< 3.15), python3-pyqt5, python3-pyqt5.qtopengl, python3-opengl, python3-simplejson, libmpv2, ffmpeg, mediainfo
 Section: video
 Priority: optional
