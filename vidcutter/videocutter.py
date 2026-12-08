@@ -115,6 +115,7 @@ class VideoCutter(QWidget):
         self.smartcut = self.settings.value('smartcut', 'off', type=str) in {'on', 'true'}
         self.level1Seek = self.settings.value('level1Seek', 2, type=float)
         self.level2Seek = self.settings.value('level2Seek', 5, type=float)
+        self.playbackSpeed = 1.0
         self.verboseLogs = self.parent.verboseLogs
         self.lastFolder = self.settings.value('lastFolder', QDir.homePath(), type=str)
 
@@ -349,6 +350,11 @@ class VideoCutter(QWidget):
         self.menuButton = QPushButton(self, toolTip='Menu', cursor=Qt.PointingHandCursor, flat=True,
                                       objectName='menuButton', clicked=self.showAppMenu, statusTip='View menu options')
         self.menuButton.setFixedSize(QSize(33, 32))
+        self.keyboardButton = QPushButton(self.keyRefIcon, '', self, toolTip='Keyboard shortcuts (F1)',
+                                          statusTip='Show keyboard shortcuts', cursor=Qt.PointingHandCursor,
+                                          flat=True, clicked=self.showKeyRef)
+        self.keyboardButton.setAccessibleName('Keyboard shortcuts')
+        self.keyboardButton.setFixedSize(QSize(33, 32))
 
         audioLayout = QHBoxLayout()
         audioLayout.setContentsMargins(0, 0, 0, 0)
@@ -413,6 +419,8 @@ class VideoCutter(QWidget):
         settingsLayout.addWidget(self.streamsButton)
         settingsLayout.addSpacing(5)
         settingsLayout.addWidget(self.mediainfoButton)
+        settingsLayout.addSpacing(5)
+        settingsLayout.addWidget(self.keyboardButton)
         settingsLayout.addSpacing(5)
         settingsLayout.addWidget(self.menuButton)
 
@@ -493,6 +501,7 @@ class VideoCutter(QWidget):
             volume=volume if volume is not None else self.parent.startupvol,
             opengl_pbo=self.enablePBO,
             keepaspect=self.keepRatio,
+            speed=self.playbackSpeed,
             hwdec=('auto' if self.hardwareDecoding else 'no'))
         widget.durationChanged.connect(self.on_durationChanged)
         widget.positionChanged.connect(self.on_positionChanged)
@@ -577,6 +586,8 @@ class VideoCutter(QWidget):
                                    statusTip='About {}'.format(qApp.applicationName()))
         self.keyRefAction = QAction(self.keyRefIcon, 'Keyboard shortcuts', self, triggered=self.showKeyRef,
                                     statusTip='View shortcut key bindings')
+        self.keyRefAction.setShortcut('F1')
+        self.addAction(self.keyRefAction)
         self.settingsAction = QAction(self.settingsIcon, 'Settings', self, triggered=self.showSettings,
                                       statusTip='Configure application settings')
         self.fullscreenAction = QAction(self.fullscreenIcon, 'Toggle fullscreen', self, triggered=self.toggleFullscreen,
@@ -1556,7 +1567,24 @@ class VideoCutter(QWidget):
 
     @pyqtSlot()
     def showKeyRef(self) -> None:
-        msgtext = '<img src=":/images/{}/shortcuts.png" />'.format(self.theme)
+        rows = [
+            ('Space', 'Play / pause'),
+            ('Left / Right', 'Previous / next frame'),
+            ('Down / Up', 'Seek backward / forward {:g} seconds'.format(self.level1Seek)),
+            ('Shift + Down / Up', 'Seek backward / forward {:g} seconds'.format(self.level2Seek)),
+            ('Ctrl + Down / Up', 'Seek backward / forward 30 seconds'),
+            ('Ctrl + Shift + Down / Up', 'Seek backward / forward 60 seconds'),
+            ('Ctrl + 1 / 2 / 3 / 4', 'Set playback speed to 1x / 2x / 3x / 4x'),
+            ('Home / End', 'Go to beginning / end'),
+            ('Enter', 'Mark clip start / end (when counters are not focused)'),
+            ('F / Esc', 'Toggle fullscreen / exit fullscreen'),
+            ('Mouse wheel over timeline', 'Step backward / forward by frame'),
+            ('F1', 'Show keyboard shortcuts'),
+            ('Ctrl + Q / W', 'Quit')
+        ]
+        msgtext = '<table cellspacing="8">' + ''.join(
+            '<tr><td><b>{}</b></td><td>{}</td></tr>'.format(key, action)
+            for key, action in rows) + '</table><p>Seek intervals for Up/Down and Shift+Up/Down can be changed in Settings.</p>'
         msgbox = QMessageBox(QMessageBox.NoIcon, 'Keyboard shortcuts', msgtext, QMessageBox.Ok, self,
                              Qt.Window | Qt.Dialog | Qt.WindowCloseButtonHint)
         msgbox.setObjectName('shortcuts')
@@ -1640,12 +1668,28 @@ class VideoCutter(QWidget):
     def doPass(self) -> None:
         pass
 
+    def keyboardSeekInterval(self, modifiers) -> float:
+        if modifiers == (Qt.ControlModifier | Qt.ShiftModifier):
+            return 60.0
+        if modifiers == Qt.ControlModifier:
+            return 30.0
+        if modifiers == Qt.ShiftModifier:
+            return self.level2Seek
+        return self.level1Seek
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() in {Qt.Key_Q, Qt.Key_W} and event.modifiers() == Qt.ControlModifier:
             self.parent.close()
             return
 
         if self.mediaAvailable:
+            if event.modifiers() == Qt.ControlModifier and event.key() in (
+                    Qt.Key_1, Qt.Key_2, Qt.Key_3, Qt.Key_4):
+                self.playbackSpeed = float(event.key() - Qt.Key_0)
+                self.mpvWidget.property('speed', self.playbackSpeed)
+                self.parent.statusBar().showMessage('Playback speed: {:g}x'.format(self.playbackSpeed), 3000)
+                self.showText('Playback speed: {:g}x'.format(self.playbackSpeed), override=True)
+                return
 
             if event.key() == Qt.Key_Space:
                 self.playMedia()
@@ -1673,10 +1717,7 @@ class VideoCutter(QWidget):
                 return
 
             if event.key() == Qt.Key_Down:
-                if qApp.queryKeyboardModifiers() == Qt.ShiftModifier:
-                    self.mpvWidget.seek(-self.level2Seek, 'relative+exact')
-                else:
-                    self.mpvWidget.seek(-self.level1Seek, 'relative+exact')
+                self.mpvWidget.seek(-self.keyboardSeekInterval(event.modifiers()), 'relative+exact')
                 return
 
             if event.key() == Qt.Key_Right:
@@ -1685,10 +1726,7 @@ class VideoCutter(QWidget):
                 return
 
             if event.key() == Qt.Key_Up:
-                if qApp.queryKeyboardModifiers() == Qt.ShiftModifier:
-                    self.mpvWidget.seek(self.level2Seek, 'relative+exact')
-                else:
-                    self.mpvWidget.seek(self.level1Seek, 'relative+exact')
+                self.mpvWidget.seek(self.keyboardSeekInterval(event.modifiers()), 'relative+exact')
                 return
 
             if event.key() in {Qt.Key_Return, Qt.Key_Enter} and \
